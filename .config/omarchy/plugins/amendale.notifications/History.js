@@ -1,31 +1,86 @@
-// Parse the history dump the reader Process emits and format timestamps.
-// The dump is: for each history file, "<filename>\x1f<json>" records joined by
-// "\x1e". Explicit separators keep it robust whether the daemon wrote the JSON
-// compact or pretty.
+// Read Omarchy's notification history and the center's own "cleared" state,
+// and format timestamps.
+//
+// Since Omarchy 4.5 the notification service keeps its history as one file,
+// ~/.local/state/omarchy/notifications/history.json: a JSON array, newest
+// first, of every notification that left the screen in the last 24 hours
+// (fields include key, app, summary, body, glyph, urgency, ts and closed_ts,
+// both in seconds). The service owns that file -- it holds the list in memory
+// and rewrites the file whole -- and offers no way to remove entries, so
+// "clearing" is the center's own bookkeeping: a watermark for Clear all and a
+// set of individually cleared entries, kept in a separate state file.
 .pragma library
 
-function parseDump(raw) {
-  var out = []
-  if (!raw) return out
-  var records = raw.split("\x1e")
-  for (var i = 0; i < records.length; i++) {
-    var rec = records[i]
-    if (!rec) continue
-    var sep = rec.indexOf("\x1f")
-    if (sep < 0) continue
-    var file = rec.slice(0, sep)
-    var jsonText = rec.slice(sep + 1).trim()
-    if (!jsonText) continue
-    try {
-      var obj = JSON.parse(jsonText)
-      obj.file = file
-      out.push(obj)
-    } catch (e) {
-      // Skip a half-written file rather than break the whole list.
+var RETENTION_SECONDS = 24 * 3600
+
+function entryId(entry) {
+  return String(entry.key || "") + "@" + String(entry.closed_ts || entry.ts || 0)
+}
+
+// { clearedBefore: seconds, cleared: { entryId: closed_ts } }
+function parseState(text) {
+  var state = { clearedBefore: 0, cleared: {} }
+  var raw = String(text || "").trim()
+  if (!raw) return state
+  try {
+    var read = JSON.parse(raw)
+    if (read && typeof read === "object" && !Array.isArray(read)) {
+      if (typeof read.clearedBefore === "number" && isFinite(read.clearedBefore)) state.clearedBefore = read.clearedBefore
+      if (read.cleared && typeof read.cleared === "object" && !Array.isArray(read.cleared)) {
+        for (var id in read.cleared) {
+          var at = Number(read.cleared[id])
+          if (isFinite(at)) state.cleared[id] = at
+        }
+      }
     }
+  } catch (e) {
+    // A corrupt state file just means nothing is cleared.
   }
-  // Newest first.
-  out.sort(function(a, b) { return (b.timestamp || 0) - (a.timestamp || 0) })
+  return state
+}
+
+// Drops cleared ids the service has itself forgotten (past retention, or
+// already under the watermark), so the state file cannot grow without bound.
+function pruneState(state, nowSeconds) {
+  var cutoff = Math.max(state.clearedBefore, nowSeconds - RETENTION_SECONDS)
+  var cleared = {}
+  for (var id in state.cleared) if (state.cleared[id] > cutoff) cleared[id] = state.cleared[id]
+  return { clearedBefore: state.clearedBefore, cleared: cleared }
+}
+
+function serialiseState(state) {
+  return JSON.stringify({ clearedBefore: state.clearedBefore, cleared: state.cleared }) + "\n"
+}
+
+// The history rows still worth showing: inside the service's retention and
+// not cleared here. Newest first, each with its `id` and `closedAt`.
+function visibleRows(text, state, nowSeconds) {
+  var out = []
+  var raw = String(text || "").trim()
+  if (!raw) return out
+  var entries
+  try { entries = JSON.parse(raw) } catch (e) { return out }   // caught mid-write
+  if (!Array.isArray(entries)) return out
+  var cutoff = nowSeconds - RETENTION_SECONDS
+  for (var i = 0; i < entries.length; i++) {
+    var entry = entries[i]
+    if (!entry || typeof entry !== "object") continue
+    var closedAt = Number(entry.closed_ts || entry.ts || 0)
+    if (!(closedAt > cutoff) || closedAt <= state.clearedBefore) continue
+    var id = entryId(entry)
+    if (state.cleared[id] !== undefined) continue
+    out.push({
+      id: id,
+      closedAt: closedAt,
+      app: String(entry.app || ""),
+      summary: String(entry.summary || ""),
+      body: String(entry.body || ""),
+      glyph: String(entry.glyph || ""),
+      urgency: typeof entry.urgency === "number" ? entry.urgency : 1,
+      timestamp: Number(entry.ts || closedAt) * 1000
+    })
+  }
+  out.sort(function(a, b) { return b.closedAt - a.closedAt })
   return out
 }
 

@@ -7,9 +7,10 @@ Omarchy's bar popups all funnel through two files in the packaged shell:
                           weather, clock, agents, tailscale, dropbox
     Ui/PopupCard.qml      tray, media pill
 
-Both ship with a 140ms opacity fade and no motion. This patches a slide onto
-each: the card starts pulled toward the bar and springs away from it, with the
-direction following whichever edge the bar is on.
+Both ship (since Omarchy 4.5) with a short fade and a slight grow out of the
+bar. This patches a slide onto each as well: the card starts pulled toward the
+bar and springs away from it, with the direction following whichever edge the
+bar is on, and the fade-out is stretched so the retraction is actually seen.
 
 Those files live in /usr/share/omarchy, which `omarchy update` replaces
 wholesale, so this is installed as a post-update hook and re-applies itself
@@ -28,6 +29,7 @@ Usage:
     osiris-popup-animation revert    restore from backup
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -37,11 +39,10 @@ UI = "/usr/share/omarchy/shell/Ui"
 KEYBOARD_PANEL = os.path.join(UI, "KeyboardPanel.qml")
 POPUP_CARD = os.path.join(UI, "PopupCard.qml")
 BACKUP_REL = ".local/state/osiris/popup-animation-backup"
-# Where a backup taken before this was fixed would have landed: under sudo,
-# `~` is root's home, not the home of whoever asked for the patch.
-LEGACY_BACKUP_DIR = "/root/" + BACKUP_REL
 
 MARKER = "OSIRIS-SLIDE"
+# What the shell goes without if the patch cannot be applied (error text).
+FEATURE = "the animation"
 
 # Motion. Opening overshoots its resting point and settles back; closing is a
 # plain ease-in, and deliberately quicker than the open - dismissing a popup
@@ -50,11 +51,33 @@ DISTANCE_TOKEN = "Style.space(12)"
 OPEN_MS = 600
 CLOSE_MS = 400
 OVERSHOOT = 1.35
-# The stock opacity fade, which this rewrites alongside the slide. It must be
+# The stock fade (`shown`, which also drives the stock grow), rewritten
+# alongside the slide. Fading in keeps the stock 180ms. Fading out must be
 # >= CLOSE_MS: both components drop the surface as soon as opacity reaches 0
 # (`visible: open || card.opacity > 0`), so a fade shorter than the retraction
-# would unmap the window mid-slide and cut the motion off.
-FADE_MS = 400
+# would unmap the window mid-slide and cut the motion off. It also eases *in*
+# rather than using the stock ease-out, which would have the card all but
+# invisible before the retraction had got anywhere.
+FADE_IN_MS = 180
+FADE_OUT_MS = 400
+
+# The stock fade both components share (Omarchy 4.5+), and its replacement.
+STOCK_FADE = """      NumberAnimation {
+        duration: Style.duration(showing.targetValue > 0 ? 180 : 120)
+        easing.type: Easing.Bezier
+        easing.bezierCurve: Style.easeOut
+      }
+    }
+    opacity: shown
+"""
+SLIDE_FADE = f"""      NumberAnimation {{
+        duration: Style.duration(showing.targetValue > 0 ? {FADE_IN_MS} : {FADE_OUT_MS})
+        easing.type: showing.targetValue > 0 ? Easing.Bezier : Easing.InQuad
+        easing.bezierCurve: Style.easeOut
+      }}
+    }}
+    opacity: shown
+"""
 
 
 def slide_props(bar_pos_expr):
@@ -76,7 +99,7 @@ def behavior(axis, shown_expr, enabled_expr):
     enabled = f"\n      enabled: {enabled_expr}" if enabled_expr else ""
     return f"""    Behavior on {axis} {{{enabled}
       NumberAnimation {{
-        duration: {shown_expr} ? {OPEN_MS} : {CLOSE_MS}
+        duration: Style.duration({shown_expr} ? {OPEN_MS} : {CLOSE_MS})
         easing.type: {shown_expr} ? Easing.OutBack : Easing.InCubic
         easing.overshoot: {OVERSHOOT}
       }}
@@ -87,36 +110,49 @@ def behavior(axis, shown_expr, enabled_expr):
 # --- KeyboardPanel -----------------------------------------------------------
 # Full-screen layer-shell surface with the card free-floating inside at
 # `cardOrigin`, so the card can be translated with no clipping to work around.
+#
+# The card's x/y are owned by the stock morph (a panel taking over from its
+# neighbour slides the one card across), so the slide does not touch them: it
+# is a Translate appended to the card's stock Scale transform, driven by its
+# own 0..1 `slid` property.
 
 KP_PROPS_ANCHOR = "  property bool focusPrimed: false\n"
 KP_PROPS_NEW = KP_PROPS_ANCHOR + slide_props("barPos") + """  readonly property bool cardShown: open || popoutSwitching
 """
 
-KP_CARD_ANCHOR = """    x: root.cardOrigin.x
-    y: root.cardOrigin.y
-"""
-KP_CARD_NEW = """    x: root.cardOrigin.x + (root.cardShown ? 0 : root.slideX)
-    y: root.cardOrigin.y + (root.cardShown ? 0 : root.slideY)
-"""
-
 # Slide is suppressed during a popout switch for the same reason the stock
-# opacity Behavior is: handing off between two bar popups should snap, not
-# animate through an intermediate position.
-KP_GUARD = "!root.popoutSwitching && !root.popoutSwitchClosing"
-KP_BEHAVIOR_ANCHOR = """    Behavior on opacity {
-      enabled: !root.popoutSwitching && !root.popoutSwitchClosing
-      NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+# fade is: handing off between two bar popups morphs, it doesn't animate
+# through an intermediate position.
+KP_GUARD = "!root.takingOver && !root.popoutSwitching && !root.popoutSwitchClosing"
+KP_BEHAVIOR_ANCHOR = STOCK_FADE + """    transform: Scale {
+      origin.x: root.growOrigin.x
+      origin.y: root.growOrigin.y
+      xScale: 0.97 + 0.03 * card.shown
+      yScale: 0.97 + 0.03 * card.shown
     }
 """
-KP_BEHAVIOR_NEW = (
-    behavior("x", "root.cardShown", KP_GUARD)
-    + behavior("y", "root.cardShown", KP_GUARD)
-    + f"""    Behavior on opacity {{
-      enabled: !root.popoutSwitching && !root.popoutSwitchClosing
-      NumberAnimation {{ duration: {FADE_MS}; easing.type: Easing.OutCubic }}
+KP_BEHAVIOR_NEW = SLIDE_FADE + f"""    property real slid: root.cardShown ? 1 : 0
+    Behavior on slid {{
+      enabled: {KP_GUARD}
+      NumberAnimation {{
+        duration: Style.duration(root.cardShown ? {OPEN_MS} : {CLOSE_MS})
+        easing.type: root.cardShown ? Easing.OutBack : Easing.InCubic
+        easing.overshoot: {OVERSHOOT}
+      }}
     }}
+    transform: [
+      Scale {{
+        origin.x: root.growOrigin.x
+        origin.y: root.growOrigin.y
+        xScale: 0.97 + 0.03 * card.shown
+        yScale: 0.97 + 0.03 * card.shown
+      }},
+      Translate {{
+        x: root.slideX * (1 - card.slid)
+        y: root.slideY * (1 - card.slid)
+      }}
+    ]
 """
-)
 
 # --- PopupCard ---------------------------------------------------------------
 # A real xdg-popup sized to its content, so translating the card inside it
@@ -175,23 +211,16 @@ PC_CARD_NEW = """  BorderSurface {
     height: root.contentHeight
 """
 
-PC_BEHAVIOR_ANCHOR = """    Behavior on opacity {
-      NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
-    }
-"""
+PC_BEHAVIOR_ANCHOR = STOCK_FADE
 PC_BEHAVIOR_NEW = (
-    behavior("x", "root.open", None)
+    SLIDE_FADE
+    + behavior("x", "root.open", None)
     + behavior("y", "root.open", None)
-    + f"""    Behavior on opacity {{
-      NumberAnimation {{ duration: {FADE_MS}; easing.type: Easing.OutCubic }}
-    }}
-"""
 )
 
 PATCHES = {
     KEYBOARD_PANEL: [
         ("slide properties", KP_PROPS_ANCHOR, KP_PROPS_NEW),
-        ("card offset", KP_CARD_ANCHOR, KP_CARD_NEW),
         ("slide behaviors", KP_BEHAVIOR_ANCHOR, KP_BEHAVIOR_NEW),
     ],
     POPUP_CARD: [
@@ -257,41 +286,68 @@ def check():
     return ok
 
 
-def stock_text(path):
-    """The unpatched contents of `path`.
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
 
-    An already-patched file can't be re-patched in place, and its anchors are
-    gone, so tuning anything above (durations, easing, distance) has to start
-    from the original. Recover it from whichever backup is available."""
+
+def backup_path(path):
+    return os.path.join(backup_dir(), os.path.basename(path))
+
+
+def stamp_path(path):
+    """Where the hash of the patched file we last wrote is recorded."""
+    return backup_path(path) + ".patched.sha256"
+
+
+def read(path):
     with open(path) as f:
-        text = f.read()
+        return f.read()
+
+
+def trusted_backup(path):
+    """The pristine text the patched file at `path` was built from, or None.
+
+    A backup is only good for the exact file it was taken from. `omarchy
+    update` replaces the target wholesale, so a backup left over from an
+    earlier Omarchy is a *different version* of the file: rebuilding from it,
+    or restoring it, would drop that old version over the new shell and break
+    it. So every apply records the hash of the patched file it wrote, and a
+    backup is trusted only while the installed file still matches that hash."""
+    try:
+        saved = read(backup_path(path))
+        stamp = read(stamp_path(path)).strip()
+        live = read(path)
+    except OSError:
+        return None
+    if is_patched(saved) or stamp != digest(live):
+        return None
+    return saved
+
+
+def stock_text(path):
+    """The unpatched contents of `path`, or None if they can't be recovered.
+
+    An already-patched file can't be re-patched in place (its anchors are
+    gone), so re-applying - e.g. after tuning a setting above - has to start
+    from the original, recovered from the backup when that can be trusted."""
+    text = read(path)
     if not is_patched(text):
         return text
-    for candidate in (backup_dir(), LEGACY_BACKUP_DIR):
-        backup = os.path.join(candidate, os.path.basename(path))
-        if not os.path.exists(backup):
-            continue
-        with open(backup) as f:
-            saved = f.read()
-        if not is_patched(saved):
-            return saved
-    return None
+    return trusted_backup(path)
 
 
 def apply():
     # Build and verify every file before writing anything, so a refactor
-    # upstream can't leave one file patched and the other not.
+    # upstream can't leave one file patched and another not.
     planned = {}
+    stranded = []
     for path, patches in PATCHES.items():
         if not os.path.exists(path):
             sys.exit(f"error: {path} not found - is Omarchy installed?")
         original = stock_text(path)
         if original is None:
-            sys.exit(
-                f"error: {os.path.basename(path)} is already patched and no "
-                f"clean backup was found to rebuild from.\n"
-                f"Run `omarchy update` to restore the stock file, then re-apply."
-            )
+            stranded.append(path)
+            continue
         text = original
         for name, old, new in patches:
             count = text.count(old)
@@ -301,33 +357,49 @@ def apply():
                     f"match for '{name}', found {count}.\n"
                     f"Upstream has likely refactored this file. The patch needs "
                     f"updating before it can be re-applied; the shell is "
-                    f"untouched and still works, just without the animation."
+                    f"untouched and still works, just without {FEATURE}."
                 )
             text = text.replace(old, new, 1)
         planned[path] = (original, text)
+
+    if stranded:
+        names = ", ".join(os.path.basename(p) for p in stranded)
+        if not planned:
+            # Patched already, by a run whose backup no longer matches (or was
+            # never stamped). Nothing to do, and nothing safe to rebuild from.
+            print(f"already patched: {names} (no matching backup, so left as is; "
+                  f"reinstall the stock files with `omarchy update` to re-apply "
+                  f"with different settings)")
+            return False
+        sys.exit(
+            f"error: {names} already patched with no matching backup, while "
+            f"other files are stock.\nReinstall the stock files "
+            f"(`sudo pacman -S omarchy`), then re-apply."
+        )
 
     backups = backup_dir()
     os.makedirs(backups, exist_ok=True)
     wrote = False
     for path, (original, text) in planned.items():
-        # Stash the pristine original before the first patch. Re-applying with
-        # different settings must not overwrite it with patched content.
-        backup = os.path.join(backups, os.path.basename(path))
-        if not os.path.exists(backup):
-            with open(backup, "w") as f:
-                f.write(original)
-        with open(path) as f:
-            if f.read() == text:
-                continue
-        with open(path, "w") as f:
-            f.write(text)
-        print(f"patched: {path}")
-        wrote = True
+        # Always refresh the backup from the original this patch was built on:
+        # after an update that is a new version of the file, and a stale
+        # backup must never outlive the file it belongs to (trusted_backup).
+        with open(backup_path(path), "w") as f:
+            f.write(original)
+        if read(path) != text:
+            with open(path, "w") as f:
+                f.write(text)
+            print(f"patched: {path}")
+            wrote = True
+        with open(stamp_path(path), "w") as f:
+            f.write(digest(text) + "\n")
 
-    # We ran as root, so everything just written is root-owned. Hand the
-    # backup tree back to the user whose home it lives in.
+    # We ran as root, so everything just written is root-owned - including the
+    # shared ~/.local/state/osiris parent makedirs may have created. Hand it
+    # all back to the user whose home it lives in.
     user = invoking_user()
     if user:
+        subprocess.run(["chown", f"{user}:", os.path.dirname(backups)], check=False)
         subprocess.run(["chown", "-R", f"{user}:", backups], check=False)
 
     if not wrote:
@@ -339,18 +411,24 @@ def apply():
 
 def revert():
     restored = False
-    # LEGACY_BACKUP_DIR covers backups taken before the location was fixed.
-    for candidate in (backup_dir(), LEGACY_BACKUP_DIR):
-        for path in PATCHES:
-            backup = os.path.join(candidate, os.path.basename(path))
-            if os.path.exists(backup):
-                shutil.copy2(backup, path)
-                print(f"restored: {path}")
-                restored = True
-        if restored:
-            break
-    if not restored:
-        print("no backup found - run `omarchy update` to restore stock files")
+    for path in PATCHES:
+        if not os.path.exists(path) or not is_patched(read(path)):
+            continue
+        saved = trusted_backup(path)
+        if saved is None:
+            print(f"no backup matching the installed {os.path.basename(path)} - "
+                  f"run `omarchy update` (or `sudo pacman -S omarchy`) to "
+                  f"restore the stock file")
+            continue
+        with open(path, "w") as f:
+            f.write(saved)
+        try:
+            os.remove(stamp_path(path))
+        except OSError:
+            pass
+        print(f"restored: {path}")
+        restored = True
+    return restored
 
 
 def main():
@@ -378,7 +456,8 @@ def main():
         if not apply():
             return
     else:
-        revert()
+        if not revert():
+            return
 
     restart_shell()
 

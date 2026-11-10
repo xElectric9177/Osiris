@@ -9,10 +9,14 @@ import "History.js" as History
 
 // Notification center: a bar bell that drops a box out of the top-right corner
 // listing the notifications you haven't cleared. It does not run a daemon --
-// Omarchy's own notification service already archives every dismissed toast to
-// ~/.local/state/omarchy/notifications/history/ as one JSON per notification
-// (capped at its own 10). This reads those files and calls the service to
-// clear and to toggle Do Not Disturb.
+// Omarchy's own notification service already keeps every notification that
+// left the screen in the last 24 hours in
+// ~/.local/state/omarchy/notifications/history.json. This reads that file and
+// asks the service to toggle Do Not Disturb.
+//
+// The service (Omarchy 4.5+) owns history.json and offers plugins no way to
+// remove entries from it, so clearing is tracked here instead, in
+// ~/.local/state/osiris-notification-center.json -- see History.js.
 BarWidget {
   id: root
   moduleName: "amendale.notifications"
@@ -22,8 +26,12 @@ BarWidget {
   readonly property bool dnd: service ? service.doNotDisturb : false
 
   readonly property string home: Quickshell.env("HOME")
-  readonly property string historyDir: home + "/.local/state/omarchy/notifications/history"
-  readonly property string imagesDir: home + "/.local/state/omarchy/notifications/images"
+  readonly property string historyPath: home + "/.local/state/omarchy/notifications/history.json"
+  readonly property string statePath: home + "/.local/state/osiris-notification-center.json"
+
+  // What has been cleared from the center (History.parseState).
+  property var cleared: ({ clearedBefore: 0, cleared: {} })
+  property bool clearedLoaded: false
 
   property bool boxOpen: false
   property int unread: 0
@@ -44,91 +52,81 @@ BarWidget {
     function toggle(): void { root.toggleBox() }
   }
 
-  function openBox() { boxOpen = true; readHistory() }
+  function openBox() { boxOpen = true; reload() }
   function closeBox() { boxOpen = false }
   function toggleBox() { boxOpen ? closeBox() : openBox() }
 
-  function readHistory() { if (!readProc.running) readProc.running = true }
-  function refreshCount() { if (!countProc.running) countProc.running = true }
+  function reload() { historyFile.reload() }
 
-  function clearItem(file) {
-    if (!file) return
-    clearProc.command = ["bash", "-c",
-      "rm -f \"$1/$3\"; rm -f \"$2/${3%.json}\".* 2>/dev/null; true",
-      "--", root.historyDir, root.imagesDir, file]
-    clearProc.running = true
-  }
-
-  function clearAll() {
-    if (service && typeof service.clearHistory === "function") service.clearHistory()
-    else clearAllFallbackProc.running = true
-    notifModel.clear()
-    unread = 0
-    // Reconcile against disk shortly after the daemon's queued delete lands.
-    reconcileTimer.restart()
-  }
-
-  // ---- history reader: one dump, filename + JSON per record --------------
-  Process {
-    id: readProc
-    command: ["bash", "-c",
-      "for f in \"$1\"/*.json; do [ -e \"$f\" ] || continue; printf '%s\\x1f%s\\x1e' \"${f##*/}\" \"$(cat \"$f\")\"; done",
-      "--", root.historyDir]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.rebuildModel(text)
-    }
-  }
-
-  function rebuildModel(raw) {
-    var rows = History.parseDump(raw)
+  function rebuildModel() {
+    if (!clearedLoaded) return
     var now = Date.now()
+    var rows = History.visibleRows(historyFile.text(), cleared, now / 1000)
     notifModel.clear()
     for (var i = 0; i < rows.length; i++) {
       var r = rows[i]
       notifModel.append({
-        file: r.file || "",
-        app: r.app || "",
-        summary: r.summary || "",
-        body: r.body || "",
-        glyph: r.glyph || "",
-        urgency: r.urgency === undefined ? 1 : r.urgency,
-        timeText: History.relTime(r.timestamp || now, now)
+        entryId: r.id,
+        closedAt: r.closedAt,
+        app: r.app,
+        summary: r.summary,
+        body: r.body,
+        glyph: r.glyph,
+        urgency: r.urgency,
+        timeText: History.relTime(r.timestamp, now)
       })
     }
     unread = notifModel.count
   }
 
-  Process {
-    id: countProc
-    command: ["bash", "-c", "ls \"$1\"/*.json 2>/dev/null | wc -l", "--", root.historyDir]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.unread = parseInt(text.trim()) || 0
-    }
+  function saveCleared(next) {
+    cleared = History.pruneState(next, Date.now() / 1000)
+    stateFile.setText(History.serialiseState(cleared))
+    rebuildModel()
   }
 
-  Process {
-    id: clearProc
-    onExited: { root.readHistory(); root.refreshCount() }
+  function clearItem(entryId, closedAt) {
+    if (!entryId) return
+    var next = { clearedBefore: cleared.clearedBefore, cleared: {} }
+    for (var id in cleared.cleared) next.cleared[id] = cleared.cleared[id]
+    next.cleared[entryId] = closedAt
+    saveCleared(next)
   }
-  Process {
-    id: clearAllFallbackProc
-    command: ["bash", "-c", "rm -f \"$1\"/*.json \"$2\"/* 2>/dev/null; true", "--", root.historyDir, root.imagesDir]
+
+  // Everything closed up to now. A notification still on screen is not in the
+  // history yet, and shows up here once it leaves.
+  function clearAll() {
+    saveCleared({ clearedBefore: Date.now() / 1000, cleared: {} })
   }
 
-  Timer { id: reconcileTimer; interval: 400; repeat: false; onTriggered: { root.readHistory(); root.refreshCount() } }
+  // ---- history + cleared state --------------------------------------------
+  FileView {
+    id: historyFile
+    path: root.historyPath
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
+    onLoaded: root.rebuildModel()
+    onLoadFailed: root.rebuildModel()
+  }
 
-  // Badge count is kept fresh even while the box is closed; only the count is
-  // read then, not the contents.
-  Timer { interval: 5000; running: true; repeat: true; triggeredOnStart: true; onTriggered: root.refreshCount() }
-  // While open, keep the list live.
-  Timer { interval: 1500; running: root.boxOpen; repeat: true; onTriggered: root.readHistory() }
+  FileView {
+    id: stateFile
+    path: root.statePath
+    atomicWrites: true
+    printErrors: false
+    onLoaded: { root.cleared = History.parseState(text()); root.clearedLoaded = true; root.rebuildModel() }
+    onLoadFailed: { root.clearedLoaded = true; root.rebuildModel() }
+  }
 
-  // A toast just arrived or left -> history likely changed.
-  Connections {
-    target: root.service ? root.service.popupModel : null
-    function onCountChanged() { root.refreshCount(); if (root.boxOpen) root.readHistory() }
+  // The service replaces history.json atomically, which a file watch can lose
+  // track of, so the watch is backed by a slow poll (quicker while open). It
+  // also keeps the relative times and the 24-hour cutoff moving.
+  Timer {
+    interval: root.boxOpen ? 1500 : 5000
+    running: true
+    repeat: true
+    onTriggered: root.reload()
   }
 
   // ---- the bar bell + unread badge ---------------------------------------
@@ -266,7 +264,7 @@ BarWidget {
             glyph: model.glyph
             urgency: model.urgency
             timeText: model.timeText
-            onCloseRequested: root.clearItem(model.file)
+            onCloseRequested: root.clearItem(model.entryId, model.closedAt)
           }
         }
 

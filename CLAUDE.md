@@ -37,7 +37,7 @@ the repo copy is current — diff it first.
 ├── hooks/                    theme-set.d, post-boot.d, post-update.d
 ├── branding/osiris-eye.txt   braille eye logo (fastfetch + About)
 ├── themed/*.tpl              fastfetch + lazygit theme templates
-└── shell.json                bar layout + transparency
+└── shell.json                bar layout + background (Omarchy 4.5 schema)
 .config/hypr/                 looknfeel.lua (opacity/rounding/VRR), input.lua (user overrides)
 .config/cava/config.osiris    feeds the media pill visualizer
 .config/spicetify/…           Spotify theme (color.ini, not auto-synced)
@@ -64,6 +64,77 @@ before editing a plugin or script.** Notable ones:
   `amendale.bar` filters on the exact id `amendale.media`). Don't rename a
   plugin without updating every reference — see each plugin's README.
 
+## Omarchy compatibility — the clones track a specific Omarchy version
+
+**Current base: Omarchy 4.5** (ported in v0.8, 2026-11-10). `amendale.bar`,
+`.menu`, `.lock` and `.media` are *clones* of stock plugins, so a big Omarchy
+release can leave them running old code against a new shell: they may still
+load, but look or behave wrong. (4.5 changed the bar layout model, the
+notification store, the popup components and the plugin security model all at
+once.) After an Omarchy update that touches the shell:
+
+1. **See what moved.** Old packages stay in `/var/cache/pacman/pkg/omarchy-*`;
+   extract `usr/share/omarchy/shell` from the previous and new one and
+   `diff -rq` the plugin dirs (`plugins/bar`, `plugins/menu`, `plugins/lock`,
+   `plugins/services/media`). The stock plugins live at
+   `/usr/share/omarchy/shell/plugins/`.
+2. **Re-base, don't patch forward.** For each clone, three-way merge with
+   `git merge-file <ours> <old-stock> <new-stock>`; files we never changed
+   should end up byte-identical to new stock. For `amendale.bar/Bar.qml`,
+   start from the new stock file and re-apply the `// Osiris:` blocks (see the
+   plugin README) — they are deliberately small and self-contained.
+3. **Check `shell.json`.** Omarchy's config migrations
+   (`/usr/share/omarchy/migrations/`) **skip cloned bars**, so schema changes
+   must be applied by hand to both the repo's and the live `shell.json`.
+4. **Run the patchers' `check`**, then `omarchy restart shell` and read the log:
+   `qs -p /usr/share/omarchy/shell log` (warnings about "Handler was registered"
+   and "outside of the config folder" are normal noise).
+5. Verify by eye: `grim -o <output>` screenshots; panels/menus can be opened
+   over IPC (`qs -p /usr/share/omarchy/shell ipc show` lists targets, e.g.
+   `ipc call omarchy.audio open`, `ipc call amendale.notifications toggle`,
+   `omarchy-shell shell toggle amendale.menu '{"menu":"root"}'`).
+
+Version-specific gotchas worth knowing:
+
+- **Replacement bars get service-less widget shells (4.5+).** A third-party
+  widget hosted by a cloned bar can't reach first-party services unless the bar
+  forwards them — `amendale.bar` does (`entryShellFor`). Symptom when broken:
+  the media pill vanishes / DND stops toggling, with nothing in the log.
+- **A clone's consumer must ask for the built-in id**
+  (`firstPartyServiceFor("omarchy.media")`, never the clone's own id).
+- **Upstream now writes `Commons.Color.…`** (with `import qs.Commons as
+  Commons`); keep that spelling in merged files.
+- **The Apps entry in the menu opens the dock's app grid** in 4.5
+  (`omarchy-shell omarchy.dock apps`); the menu's own app library is still used
+  for search, so the Apps-library patch is still needed.
+
+## Notification center (`amendale.notifications`)
+
+Original plugin (not a clone): a bell + a top-right box listing past
+notifications. It runs no daemon — it reads the stock service's
+`~/.local/state/omarchy/notifications/history.json` (one JSON array, newest
+first, 24 h retention; 4.5+). The service owns that file and exposes no way to
+remove entries, so **clearing is the center's own bookkeeping** in
+`~/.local/state/osiris-notification-center.json` (a "cleared before" watermark
+plus individually cleared ids) — see `History.js`. DND goes through
+`firstPartyServiceFor("omarchy.notifications")`. The IPC target
+(`amendale.notifications open|close|toggle`) is registered once per monitor's
+bar and only one wins, so the box opens on that monitor.
+
+## Spotify and Discord themes (not part of the shell)
+
+- **Spotify:** `spicetify` injects into `/opt/spotify/Apps`. **Every `spotify`
+  package update wipes the injection** (it reinstalls `xpui.spa`), so the theme
+  silently disappears. Fix: `spicetify backup apply` (then start Spotify). Use
+  `spicetify config` with **no arguments** to read settings — `spicetify config
+  current_theme <x>` *sets* it.
+- **Discord:** `Osiris-DarkPlus.theme.css` `@import`s DevEvil's live CSS. If
+  Discord looks unthemed while the file is still enabled in Vencord, restart
+  Vesktop first — a client that loaded without the import (e.g. autostarted
+  before the network was up) stays unthemed until restarted. The one hashed
+  class we override ourselves (`.chat_…`) needs refreshing from DevEvil's CSS
+  when Discord renames it.
+
 ## Shutdown/sleep timer pill (`amendale.shutdown`)
 
 A power-glyph bar pill that drops down a shutdown/sleep timer (power off / restart
@@ -87,15 +158,12 @@ as its **own floating island, left of the right cluster**, and slides with it.
     were adopted.
   - The live `~/.config/.../amendale.shutdown/` needs `core/` + `ui/` present to
     load; if you edit this plugin live, fetch them (or re-run install.sh).
-- **Bar wiring (in `amendale.bar/Bar.qml`, horizontal path):** the right island's
-  `BorderSurface` has `id: rightPill`; `rightGroup` is a `ModuleList` using
-  `entriesExcludingId(layoutEntries("right"), "amendale.shutdown")`; and a separate
-  `shutdownPill` + `shutdownGroup` (`entryOnlyId`) are anchored to `rightPill.left`
-  so the pill tracks the extending right island. This mirrors how `amendale.media`
-  is pulled out on the left. **Only the horizontal bar was wired** — `verticalBar`
-  still uses the default `RightModules` (the widget would sit inside the bottom
-  pill); mirror it there if a vertical/left-right bar is ever used.
-- Enabled by listing `amendale.shutdown` in `shell.json` `bar.layout.right`.
+- **Bar wiring:** `amendale.shutdown` is named in `amendale.bar/Bar.qml`'s
+  `islandWidgetIds` (alongside `amendale.media`), which gives it a pill of its
+  own wherever the layout puts it, on horizontal and vertical bars alike. No
+  per-widget wiring beyond that list.
+- Enabled by listing `amendale.shutdown` in `shell.json` `bar.layout.right` —
+  **first**, so its pill sits left of the main right island.
 - Scheduling uses `systemd-run --user` (logind/polkit, no root); `--on-calendar`
   is local-timezone, so a set time fires at local wall clock. Abort stops the unit.
 
@@ -183,7 +251,10 @@ and hands the menu `appLibrary: null`, i.e. **"Nothing here yet."**
   **aborts loudly** if an upstream refactor moved the code — leaving the shell
   working (just with the bug) rather than half-patched. Pristine originals are
   backed up under `~/.local/state/osiris/menu-applibrary-backup/` and chowned
-  back to the user. On success it restarts the shell via `runuser` with the
+  back to the user. The backup is refreshed on every apply and only trusted
+  while the installed file matches the recorded `.patched.sha256` — a backup
+  from an earlier Omarchy must never be restored over a newer shell (both
+  patchers share this logic; details in `.local/bin/POPUP-ANIMATION.md`). On success it restarts the shell via `runuser` with the
   user's own `HOME`/`XDG_RUNTIME_DIR` (never root's).
 - **Hook** `hooks/post-update.d/osiris-menu-applibrary.sh` re-applies it after
   every `omarchy update`. (During a real update this runs in a terminal, so the

@@ -29,6 +29,7 @@ Usage:
     osiris-menu-applibrary-patch revert    restore from backup
 """
 
+import hashlib
 import os
 import shutil
 import subprocess
@@ -37,6 +38,8 @@ import sys
 TARGET = "/usr/share/omarchy/shell/shell.qml"
 BACKUP_REL = ".local/state/osiris/menu-applibrary-backup"
 MARKER = "OSIRIS-APPLIB"
+# What the shell goes without if the patch cannot be applied (error text).
+FEATURE = "the fix"
 
 # --- manifestHasKind ---------------------------------------------------------
 
@@ -140,37 +143,68 @@ def check():
     return ok
 
 
+def digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def backup_path(path):
+    return os.path.join(backup_dir(), os.path.basename(path))
+
+
+def stamp_path(path):
+    """Where the hash of the patched file we last wrote is recorded."""
+    return backup_path(path) + ".patched.sha256"
+
+
+def read(path):
+    with open(path) as f:
+        return f.read()
+
+
+def trusted_backup(path):
+    """The pristine text the patched file at `path` was built from, or None.
+
+    A backup is only good for the exact file it was taken from. `omarchy
+    update` replaces the target wholesale, so a backup left over from an
+    earlier Omarchy is a *different version* of the file: rebuilding from it,
+    or restoring it, would drop that old version over the new shell and break
+    it. So every apply records the hash of the patched file it wrote, and a
+    backup is trusted only while the installed file still matches that hash."""
+    try:
+        saved = read(backup_path(path))
+        stamp = read(stamp_path(path)).strip()
+        live = read(path)
+    except OSError:
+        return None
+    if is_patched(saved) or stamp != digest(live):
+        return None
+    return saved
+
+
 def stock_text(path):
-    """The unpatched contents of `path`.
+    """The unpatched contents of `path`, or None if they can't be recovered.
 
     An already-patched file can't be re-patched in place (its anchors are
-    gone), so recover the pristine text from the backup when present."""
-    with open(path) as f:
-        text = f.read()
+    gone), so re-applying - e.g. after tuning a setting above - has to start
+    from the original, recovered from the backup when that can be trusted."""
+    text = read(path)
     if not is_patched(text):
         return text
-    backup = os.path.join(backup_dir(), os.path.basename(path))
-    if os.path.exists(backup):
-        with open(backup) as f:
-            saved = f.read()
-        if not is_patched(saved):
-            return saved
-    return None
+    return trusted_backup(path)
 
 
 def apply():
-    # Build and verify before writing anything.
+    # Build and verify every file before writing anything, so a refactor
+    # upstream can't leave one file patched and another not.
     planned = {}
+    stranded = []
     for path, patches in PATCHES.items():
         if not os.path.exists(path):
             sys.exit(f"error: {path} not found - is Omarchy installed?")
         original = stock_text(path)
         if original is None:
-            sys.exit(
-                f"error: {os.path.basename(path)} is already patched and no "
-                f"clean backup was found to rebuild from.\n"
-                f"Run `omarchy update` to restore the stock file, then re-apply."
-            )
+            stranded.append(path)
+            continue
         text = original
         for name, old, new in patches:
             count = text.count(old)
@@ -180,30 +214,49 @@ def apply():
                     f"match for '{name}', found {count}.\n"
                     f"Upstream has likely refactored this file. The patch needs "
                     f"updating before it can be re-applied; the shell is "
-                    f"untouched and still works, just without the fix."
+                    f"untouched and still works, just without {FEATURE}."
                 )
             text = text.replace(old, new, 1)
         planned[path] = (original, text)
+
+    if stranded:
+        names = ", ".join(os.path.basename(p) for p in stranded)
+        if not planned:
+            # Patched already, by a run whose backup no longer matches (or was
+            # never stamped). Nothing to do, and nothing safe to rebuild from.
+            print(f"already patched: {names} (no matching backup, so left as is; "
+                  f"reinstall the stock files with `omarchy update` to re-apply "
+                  f"with different settings)")
+            return False
+        sys.exit(
+            f"error: {names} already patched with no matching backup, while "
+            f"other files are stock.\nReinstall the stock files "
+            f"(`sudo pacman -S omarchy`), then re-apply."
+        )
 
     backups = backup_dir()
     os.makedirs(backups, exist_ok=True)
     wrote = False
     for path, (original, text) in planned.items():
-        backup = os.path.join(backups, os.path.basename(path))
-        if not os.path.exists(backup):
-            with open(backup, "w") as f:
-                f.write(original)
-        with open(path) as f:
-            if f.read() == text:
-                continue
-        with open(path, "w") as f:
-            f.write(text)
-        print(f"patched: {path}")
-        wrote = True
+        # Always refresh the backup from the original this patch was built on:
+        # after an update that is a new version of the file, and a stale
+        # backup must never outlive the file it belongs to (trusted_backup).
+        with open(backup_path(path), "w") as f:
+            f.write(original)
+        if read(path) != text:
+            with open(path, "w") as f:
+                f.write(text)
+            print(f"patched: {path}")
+            wrote = True
+        with open(stamp_path(path), "w") as f:
+            f.write(digest(text) + "\n")
 
-    # We ran as root, so the backup tree is root-owned; hand it to the user.
+    # We ran as root, so everything just written is root-owned - including the
+    # shared ~/.local/state/osiris parent makedirs may have created. Hand it
+    # all back to the user whose home it lives in.
     user = invoking_user()
     if user:
+        subprocess.run(["chown", f"{user}:", os.path.dirname(backups)], check=False)
         subprocess.run(["chown", "-R", f"{user}:", backups], check=False)
 
     if not wrote:
@@ -215,13 +268,23 @@ def apply():
 
 def revert():
     restored = False
-    backup = os.path.join(backup_dir(), os.path.basename(TARGET))
-    if os.path.exists(backup):
-        shutil.copy2(backup, TARGET)
-        print(f"restored: {TARGET}")
+    for path in PATCHES:
+        if not os.path.exists(path) or not is_patched(read(path)):
+            continue
+        saved = trusted_backup(path)
+        if saved is None:
+            print(f"no backup matching the installed {os.path.basename(path)} - "
+                  f"run `omarchy update` (or `sudo pacman -S omarchy`) to "
+                  f"restore the stock file")
+            continue
+        with open(path, "w") as f:
+            f.write(saved)
+        try:
+            os.remove(stamp_path(path))
+        except OSError:
+            pass
+        print(f"restored: {path}")
         restored = True
-    if not restored:
-        print("no backup found - run `omarchy update` to restore stock files")
     return restored
 
 

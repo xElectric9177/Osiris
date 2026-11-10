@@ -56,7 +56,11 @@
 
 /* The one colour DevEvil hardcodes rather than driving from a variable: the
    chat top-border divider. Retint it to the Osiris border so it doesn't read as
-   a stray grey line against the violet. */
+   a stray grey line against the violet. Discord re-hashes this class name when
+   it rebuilds the module; the first selector is the current one (as of Dark+'s
+   Nov 2026 update), the second the one before it. If the grey line comes back,
+   copy the new `.chat_…` name from DevEvil's CSS. */
+.visual-refresh .chat_z_gUBg[data-has-border=true],
 .visual-refresh .chat_f75fb0[data-has-border=true] {
   border-top: 1px solid rgba(155, 46, 205, 0.20) !important;
 }

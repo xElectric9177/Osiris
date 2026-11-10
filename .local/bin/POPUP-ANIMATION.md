@@ -1,8 +1,8 @@
 # Popup slide animation
 
 Every bar popup — volume, bluetooth, network, monitor, power, weather, clock,
-agents, tailscale, dropbox, tray, media pill — springs out of the bar instead
-of fading in place. The launcher menu does the same, but through a different
+agents, tailscale, dropbox, tray, media pill — springs out of the bar, on top
+of the short fade-and-grow Omarchy 4.5 ships. The launcher menu does the same, but through a different
 route (see below).
 
 ## Why this one is a patch
@@ -59,9 +59,18 @@ osiris-popup-animation revert    # restore from backup
 
 `apply` is safe to re-run after changing the timings at the top of the script.
 A patched file can't be re-patched in place (its anchors are gone), so `apply`
-first recovers the pristine original from the backup, then patches that fresh
-— and refuses, changing nothing, if the only backup it can find is itself
-patched. Re-running with no changes is a no-op and skips the shell restart.
+first recovers the pristine original from the backup, then patches that fresh.
+Re-running with no changes is a no-op and skips the shell restart.
+
+**A backup is only trusted for the exact file it came from.** `omarchy update`
+replaces these files wholesale, so a backup left from an earlier Omarchy is a
+different *version* of the file — restoring it would drop old code over the new
+shell. Every `apply` therefore refreshes the backup from the stock file it
+patched and records the hash of the patched result
+(`<file>.patched.sha256`); `apply`-over-patched and `revert` only use the
+backup while the installed file still matches that hash, and otherwise leave
+everything alone and say so. (Before v0.8 the first backup was kept forever,
+which made `revert` after an update dangerous.)
 
 `apply` and `revert` need root and re-exec themselves to get it: `sudo` when
 there's a terminal to prompt into, `pkexec` when there isn't (Omarchy's polkit
@@ -77,9 +86,9 @@ so a broken patch is never more than an update away from clean.
 That path is resolved against the *invoking* user's home, not `~` — once the
 script has re-exec'd under sudo/pkexec, `os.path.expanduser("~")` gives root's
 home, which would stash the originals somewhere the user who asked for the
-patch can't read. The backup tree is `chown`ed back to that user afterwards,
-since it was written as root. `revert` also checks the old root-owned location,
-so a backup taken before this was fixed is still usable.
+patch can't read. The backup tree (and the shared `~/.local/state/osiris`
+parent) is `chown`ed back to that user afterwards, since it was written as
+root.
 
 ## The motion
 
@@ -95,23 +104,28 @@ A few details that aren't obvious:
 - **The close duration and the opacity fade are locked together.** Both
   components unmap the surface the moment opacity hits 0 (`visible: open ||
   card.opacity > 0`), so a retraction longer than the fade gets truncated
-  mid-flight. The patch therefore rewrites the stock 140ms fade to match
-  `CLOSE_MS` rather than leaving it alone — if you retune the close, move
-  `FADE_MS` with it. Open has no such ceiling and can take as long as it likes.
+  mid-flight. The patch therefore stretches the stock 120ms fade-out to
+  `FADE_OUT_MS` (and eases it *in*, so the card is still visible while it
+  retracts) — if you retune the close, move `FADE_OUT_MS` with it. The stock
+  180ms fade-in is kept; open has no such ceiling.
+- **Durations go through `Style.duration()`**, so Omarchy's reduce-motion
+  setting switches the slide off along with everything else.
 - **Close is deliberately quicker than open.** Dismissing a popup shouldn't
   make you wait for it.
 - **Direction follows the bar edge** (`slideEdge`), so a left/right/bottom bar
   slides on the correct axis instead of always dropping downward.
 - **The slide is suppressed during a popout switch**, matching the stock
-  opacity `Behavior`'s `enabled` guard. Clicking straight from the volume icon
-  to the bluetooth icon should hand off instantly, not animate through an
-  intermediate position.
+  fade's `enabled` guard. Clicking straight from the volume icon to the
+  bluetooth icon morphs one card into the other (stock, 4.5+); the slide stays
+  out of that.
 
 ### The two files need different techniques
 
 `KeyboardPanel` is a **full-screen layer-shell surface** with the card
 free-floating inside at `cardOrigin`, so the card can simply be translated —
-nothing to clip against.
+nothing to clip against. Since 4.5 the card's `x`/`y` belong to the stock
+morph, so the slide doesn't touch them: it is a `Translate` appended to the
+card's stock `Scale` transform, driven by its own 0→1 `slid` property.
 
 `PopupCard` is a real **xdg-popup sized to its content**, so translating the
 card inside it would clip at the surface edge. Instead the window is padded by
@@ -128,7 +142,8 @@ Overshoot headroom is safe by construction: the card overshoots by
 
 `amendale.menu` is already a user-space clone, so it got the same motion
 directly in its own `Menu.qml` — no patching involved. It's driven off
-`panel.visible` rather than `root.opened`, because `opened` flips before
-`rowsLoaded` and animating on it would burn part of the travel while the
-window is still unmapped. Closing hides the window outright, so only the open
+`panel.contentRevealed` rather than `root.opened`, because `opened` flips
+before `rowsLoaded`, and the stock `OverlayWindow` (4.5+) keeps its first
+frames transparent until the output scale arrives — animating on either would
+burn part of the travel before anything is on screen. Closing hides the window outright, so only the open
 direction is ever seen and no retraction easing is needed.

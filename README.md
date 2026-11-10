@@ -42,7 +42,7 @@ Release history is in [`CHANGELOG.md`](CHANGELOG.md).
 ├── hooks/post-boot.d/        Starts the live wallpaper at login
 ├── branding/                 Braille-eye fastfetch logo + OSIRIS wordmark art
 ├── themed/                   fastfetch + lazygit theme templates
-└── shell.json                Bar layout + transparency
+└── shell.json                Bar layout + background (Omarchy 4.5 schema)
 
 .config/hypr/looknfeel.lua        Unfocused-window opacity (media/games/video excepted); 8px rounding
 .config/spicetify/…/color.ini     Spotify color scheme (not auto-synced)
@@ -69,7 +69,8 @@ Omarchy's Quickshell replacements, so `hyprlock.conf`/`hypridle` don't apply.
 
 ## Requirements
 
-- [Omarchy](https://omarchy.org/)
+- [Omarchy](https://omarchy.org/) **4.5 or newer** — the bar, menu, lock and media
+  plugins are built on the 4.5 shell and will not load on 4.0.x (use v0.7 there).
 - [`mpvpaper`](https://github.com/GhostNaN/mpvpaper) (AUR) — live wallpaper;
   without it, a static still is used.
 - [`cava`](https://github.com/karlstav/cava) (`pacman -S cava`) — the media

@@ -7,6 +7,56 @@ Versions are milestones for how much of the desktop changed — this is a
 personal config, not an API, so semver is followed in spirit rather than to
 the letter.
 
+## [v0.8] — 2026-11-10
+
+Ports Osiris to **Omarchy 4.5**, which rewrote most of the shell underneath it.
+
+### Changed
+
+- **`amendale.bar` re-based on the 4.5 bar.** 4.5 replaced the bar's layout
+  model (pooled widgets keyed per entry, `centerBegin`/`center`/`centerEnd`
+  instead of `centerAnchor`, a full-screen bar surface). The islands are now a
+  small set of `// Osiris:` additions on top of the stock `Bar.qml` rather than
+  a restructured copy: pills are drawn behind the stock section lists, and a
+  widget gets its own island (media, shutdown timer) through slot margins
+  instead of by splitting its section in two — so stock drag-and-drop and the
+  tray drawer work unmodified. See the plugin README.
+- **`shell.json` migrated to the 4.5 schema** (`centerBegin`/`center`/
+  `centerEnd`, `background: "none"`, explicit tray position). Omarchy's own
+  migrations skip cloned bars, so an un-migrated config showed an empty center.
+- **`amendale.menu`, `amendale.lock`, `amendale.media` re-based on 4.5** with
+  their customisations carried over (menu hung off the launcher island with its
+  slide-in; lock screen clock/date/username; media pill visualiser, progress
+  and rounded art). They pick up upstream's i18n, fingerprint handling, sharper
+  overlay mapping and image decoding along the way.
+- **Popup slide animation re-targeted.** 4.5 gave `KeyboardPanel`/`PopupCard`
+  their own fade-and-grow and a morph between panels, which moved every anchor
+  the patch used. The slide is now layered on top of that (a `Translate` on the
+  card, leaving the morph's `x`/`y` alone) and honours reduce-motion.
+
+### Fixed
+
+- **Media pill and notification-center DND inside a replacement bar.** 4.5
+  hands third-party widgets hosted by a cloned bar a service-less shell, so the
+  media pill vanished and Do Not Disturb stopped toggling. `amendale.bar` now
+  forwards the narrow first-party service proxies the host grants the bar.
+- **Notification center reads the new history store.** 4.5 keeps history in a
+  single `history.json` (24 h retention) that plugins cannot edit, instead of
+  one file per notification. The center reads that file and tracks "clear" /
+  "clear all" in its own `~/.local/state/osiris-notification-center.json`.
+- **Patchers no longer keep a stale backup.** `osiris-popup-animation` and
+  `osiris-menu-applibrary-patch` kept the *first* backup they ever took, so
+  after an `omarchy update` a `revert` (or a re-apply over a patched file)
+  would have restored the previous Omarchy's file over the new shell. Backups
+  are now refreshed on every apply and only trusted while the installed file
+  matches a recorded hash. They also hand `~/.local/state/osiris` back to the
+  user instead of leaving it root-owned.
+- **Discord theme:** the chat-divider override follows Discord's renamed class.
+
+### Removed
+
+- `amendale.bar/indicators/Dictation.qml` (dropped upstream).
+
 ## [v0.7] — 2026-10-20
 
 ### Fixed
