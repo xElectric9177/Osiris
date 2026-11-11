@@ -56,7 +56,6 @@ have omarchy || [[ -d $HOME/.config/omarchy ]] || \
   die "This doesn't look like an Omarchy system — see https://omarchy.org/."
 
 CFG="$HOME/.config"
-LOCALBIN="$HOME/.local/bin"
 
 echo
 step "Installing the Osiris theme"
@@ -65,36 +64,16 @@ cp -r "$SRC/.config/omarchy/themes/osiris" "$CFG/omarchy/themes/"
 ok "theme copied to ~/.config/omarchy/themes/osiris"
 echo
 
-# --- optional: live animated wallpaper (needs mpvpaper)
-if ask "Enable the live animated wallpaper? (needs mpvpaper; otherwise a static still is used)" n; then
-  if ! have mpvpaper; then
-    helper=""
-    for h in yay paru; do have "$h" && { helper=$h; break; }; done
-    if [[ -n $helper ]] && ask "mpvpaper isn't installed — install it now with $helper?" y; then
-      "$helper" -S --needed mpvpaper || warn "mpvpaper install failed; using the static still."
-    else
-      warn "Without mpvpaper the wallpaper stays the static still. Install mpvpaper (AUR), then re-run."
-    fi
-  fi
-  if have mpvpaper; then
-    mkdir -p "$LOCALBIN" \
-             "$CFG/omarchy/hooks/theme-set.d" \
-             "$CFG/omarchy/hooks/post-boot.d"
-    cp "$SRC/.local/bin/osiris-live-wallpaper" "$LOCALBIN/"
-    cp "$SRC/.config/omarchy/hooks/theme-set.d/osiris-live-wallpaper-hook.sh" "$CFG/omarchy/hooks/theme-set.d/"
-    cp "$SRC/.config/omarchy/hooks/post-boot.d/osiris-live-wallpaper.sh"      "$CFG/omarchy/hooks/post-boot.d/"
-    chmod +x "$LOCALBIN/osiris-live-wallpaper" \
-             "$CFG/omarchy/hooks/theme-set.d/osiris-live-wallpaper-hook.sh" \
-             "$CFG/omarchy/hooks/post-boot.d/osiris-live-wallpaper.sh"
-    ok "live wallpaper script + hooks installed"
-  fi
-  echo
-fi
+# The live animated wallpaper needs no extra setup: the theme ships the video
+# (1-osiris-live.mp4) as its default background, and Omarchy 4.5 plays it through
+# its built-in wallpaper engine (OWE) the moment the theme is applied below.
+# The static still (2-osiris-live-still.png) is the alternate — `omarchy theme bg
+# next` toggles between them.
 
 # --- apply the theme
 step "Applying theme"
 if have omarchy; then
-  omarchy theme set osiris && ok "theme set to osiris"
+  omarchy theme set osiris && ok "theme set to osiris (live wallpaper starts automatically)"
 else
   warn "'omarchy' not found — set it yourself with: omarchy theme set osiris"
 fi

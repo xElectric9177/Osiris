@@ -1,6 +1,6 @@
 # Wallpaper credits
 
-`osiris-live.mp4` — and `osiris-live-still.png`, which is a frame extracted
+`1-osiris-live.mp4` — and `2-osiris-live-still.png`, which is a frame extracted
 from it — came from:
 
 <https://www.desktophut.com/sad-purple-girl-live-wallpaper>

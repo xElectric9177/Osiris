@@ -26,7 +26,7 @@ Release history is in [`CHANGELOG.md`](CHANGELOG.md).
 
 ```
 .config/omarchy/
-├── themes/osiris/            Theme: colors.toml + live wallpaper + static fallback
+├── themes/osiris/            Theme: colors.toml + live video wallpaper + static alternate
 │   └── shell.menu.toml       Accent-purple override for the menu/clipboard/emoji chrome
 ├── plugins/
 │   ├── amendale.bar/         Custom bar (floating islands) — see its own README
@@ -38,8 +38,7 @@ Release history is in [`CHANGELOG.md`](CHANGELOG.md).
 │   ├── amendale.memory/      Memory in use, click for btop
 │   ├── amendale.notifications/ Bell + top-right box of uncleared notifications
 │   └── amendale.shutdown/    Shutdown/sleep timer pill, its own island left of the right cluster
-├── hooks/theme-set.d/        Live wallpaper + fastfetch logo, following the active theme
-├── hooks/post-boot.d/        Starts the live wallpaper at login
+├── hooks/theme-set.d/        fastfetch logo, following the active theme
 ├── branding/                 Braille-eye fastfetch logo + OSIRIS wordmark art
 ├── themed/                   fastfetch + lazygit theme templates
 └── shell.json                Bar layout + background (Omarchy 4.5 schema)
@@ -52,7 +51,6 @@ Release history is in [`CHANGELOG.md`](CHANGELOG.md).
 .local/bin/
 ├── omarchy-screensaver       Retints the TTE screensaver effects to Osiris
 ├── osiris-eye-logo           Draws the braille eye logo
-├── osiris-live-wallpaper     Launches the live wallpaper
 ├── osiris-plymouth-glitch    Builds/applies the boot theme (sudo; rebuilds initramfs)
 ├── osiris-popup-animation    Springy slide-out for bar popups — see POPUP-ANIMATION.md
 └── osiris-menu-applibrary-patch  Restores the menu's Apps list for cloned plugins (sudo)
@@ -71,8 +69,8 @@ Omarchy's Quickshell replacements, so `hyprlock.conf`/`hypridle` don't apply.
 
 - [Omarchy](https://omarchy.org/) **4.5 or newer** — the bar, menu, lock and media
   plugins are built on the 4.5 shell and will not load on 4.0.x (use v0.7 there).
-- [`mpvpaper`](https://github.com/GhostNaN/mpvpaper) (AUR) — live wallpaper;
-  without it, a static still is used.
+  The live video wallpaper also relies on 4.5's built-in wallpaper engine (OWE),
+  so it needs no extra package.
 - [`cava`](https://github.com/karlstav/cava) (`pacman -S cava`) — the media
   pill's audio spectrum; without it, that section shows idle dots.
 - [`spicetify-cli`](https://github.com/spicetify/cli) (AUR) — only for the
@@ -93,7 +91,7 @@ It installs the whole desktop (theme, bar, plugins, hooks, scripts, branding,
 editor links), then interactively offers the pieces that need `sudo` or touch
 other apps — boot animation, popup animation, the menu Apps-library fix
 (defaults to *yes* — needed for the launcher menu's Apps list), and the Spotify
-and Discord themes. It checks for `cava`/`mpvpaper` and offers to install them,
+and Discord themes. It checks for `cava` and offers to install it,
 is safe to re-run, and backs up `shell.json` and `looknfeel.lua`. Piped through
 `curl | bash`, every prompt takes its default (core in, extras skipped).
 
@@ -153,9 +151,12 @@ README.
 Each subsystem has its full write-up in its plugin README or a dedicated doc;
 short version:
 
-- **Live wallpaper** — `mpvpaper` plays `osiris-live.mp4` on the `bottom` layer
-  with `load-scripts=no` (keeps it off the MPRIS bus), started by both a
-  theme-set and a post-boot hook. Confirm with `hyprctl layers | grep mpvpaper`.
+- **Live wallpaper** — the theme ships the video (`1-osiris-live.mp4`) as its
+  default background; Omarchy 4.5's built-in wallpaper engine (OWE) plays it on
+  the desktop, pausing in fullscreen and handling GPU decode on its own. No
+  mpvpaper, no hooks. The static still (`2-osiris-live-still.png`) is the
+  alternate — `omarchy theme bg next` toggles between them. Confirm with
+  `owe status` (`source_kind: video`).
 - **fastfetch logo** — a braille eye drawn straight to the logo grid (not
   transcoded), recoloured per theme, swapped in only under Osiris by a hook.
 - **Notification center** (`amendale.notifications`) — a bar bell + top-right box
@@ -183,7 +184,7 @@ short version:
 
 The config, plugins, scripts, and docs here are GPL v3 (see [`LICENSE`](LICENSE)).
 
-**The wallpaper is not ours.** `osiris-live.mp4` and its still frame were
+**The wallpaper is not ours.** `1-osiris-live.mp4` and its still frame were
 downloaded from
 [DesktopHut](https://www.desktophut.com/sad-purple-girl-live-wallpaper) and are
 bundled so the theme works out of the box — we claim no ownership, and the GPL

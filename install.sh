@@ -82,10 +82,12 @@ step "Installing Osiris from $SRC"
 echo
 
 # ------------------------------------------------------------------- dependencies
+# The live video wallpaper needs no extra package: Omarchy 4.5 plays video
+# backgrounds through its built-in wallpaper engine (OWE). cava is the only
+# optional dependency.
 step "Checking dependencies"
-pac_missing=(); aur_missing=()
-have cava     || pac_missing+=(cava)
-have mpvpaper || aur_missing+=(mpvpaper)
+pac_missing=()
+have cava || pac_missing+=(cava)
 
 if ((${#pac_missing[@]})); then
   warn "missing (official repos): ${pac_missing[*]}"
@@ -96,24 +98,6 @@ if ((${#pac_missing[@]})); then
   fi
 else
   ok "cava present"
-fi
-
-if ((${#aur_missing[@]})); then
-  warn "missing (AUR): ${aur_missing[*]}"
-  helper=""
-  for h in yay paru; do have "$h" && { helper=$h; break; }; done
-  if [[ -n $helper ]]; then
-    if ask "Install them now with $helper?" y; then
-      "$helper" -S --needed "${aur_missing[@]}"
-    else
-      info "Skipping — without mpvpaper the wallpaper falls back to the static still."
-    fi
-  else
-    warn "No AUR helper (yay/paru) found. Install manually: ${aur_missing[*]}"
-    info "Without mpvpaper the wallpaper falls back to the static still image."
-  fi
-else
-  ok "mpvpaper present"
 fi
 echo
 
@@ -143,9 +127,7 @@ fi
 rm -rf "$tmp"
 
 # ------------------------------------------------------------------- core: hooks
-cp_into ".config/omarchy/hooks/theme-set.d/osiris-live-wallpaper-hook.sh" "$CFG/omarchy/hooks/theme-set.d"
 cp_into ".config/omarchy/hooks/theme-set.d/osiris-about-logo.sh"          "$CFG/omarchy/hooks/theme-set.d"
-cp_into ".config/omarchy/hooks/post-boot.d/osiris-live-wallpaper.sh"      "$CFG/omarchy/hooks/post-boot.d"
 
 # --------------------------------------------------------- core: templates + config
 cp_into ".config/omarchy/themed/fastfetch.jsonc.tpl" "$CFG/omarchy/themed"
@@ -161,12 +143,9 @@ cp_into ".config/omarchy/branding/screensaver.txt"  "$CFG/omarchy/branding"
 # ------------------------------------------------------------------ core: user bin
 mkdir -p "$LOCALBIN"
 cp "$SRC/.local/bin/omarchy-screensaver" \
-   "$SRC/.local/bin/osiris-live-wallpaper" \
    "$SRC/.local/bin/osiris-eye-logo" "$LOCALBIN/"
-chmod +x "$LOCALBIN/omarchy-screensaver" "$LOCALBIN/osiris-live-wallpaper" "$LOCALBIN/osiris-eye-logo" \
-         "$CFG/omarchy/hooks/theme-set.d/osiris-live-wallpaper-hook.sh" \
-         "$CFG/omarchy/hooks/theme-set.d/osiris-about-logo.sh" \
-         "$CFG/omarchy/hooks/post-boot.d/osiris-live-wallpaper.sh"
+chmod +x "$LOCALBIN/omarchy-screensaver" "$LOCALBIN/osiris-eye-logo" \
+         "$CFG/omarchy/hooks/theme-set.d/osiris-about-logo.sh"
 ok "scripts + branding"
 
 # --- core: PATH order (~/.local/bin first, in .bash_profile so Hypr exec picks it up)
@@ -285,5 +264,5 @@ fi
 step "Done."
 info "Osiris is installed. A couple of things worth knowing:"
 info "  • If the screensaver looks un-themed, open a new shell so .bash_profile's PATH takes effect."
-info "  • Confirm the live wallpaper with:  hyprctl layers | grep -A2 mpvpaper"
+info "  • Set the Osiris theme (omarchy theme set osiris) to stage the live wallpaper; confirm it with:  owe status"
 info "  • Full details and rollback steps are in the README."

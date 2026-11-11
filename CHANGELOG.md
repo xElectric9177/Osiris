@@ -7,6 +7,31 @@ Versions are milestones for how much of the desktop changed — this is a
 personal config, not an API, so semver is followed in spirit rather than to
 the letter.
 
+## [v0.8.1] — 2026-11-11
+
+Moves the live wallpaper onto Omarchy's own wallpaper engine.
+
+### Changed
+
+- **The live video wallpaper now plays through Omarchy 4.5's built-in wallpaper
+  engine (OWE)** instead of a bundled `mpvpaper` process. The theme ships the
+  video (`1-osiris-live.mp4`) as its default background, and OWE takes it from
+  there — owning its own surface, pausing in fullscreen, GPU-decoding (vaapi),
+  and surviving shell restarts on its own. Every problem the old setup worked
+  around (the `-l bottom` layer trick to avoid being buried by a shell restart,
+  the MPRIS/`load-scripts=no` suppression, the `hwdec` CPU fix, the post-boot
+  relaunch) is now handled natively.
+- **The static still is kept as a selectable alternate.** The two backgrounds are
+  numbered (`1-osiris-live.mp4`, `2-osiris-live-still.png`) so the video is the
+  default; `omarchy theme bg next` toggles to the still (handy on battery).
+
+### Removed
+
+- **`mpvpaper` dependency**, the `osiris-live-wallpaper` launcher, and its
+  `theme-set.d` / `post-boot.d` hooks. `install.sh` and `install-theme.sh` no
+  longer check for or install `mpvpaper` — the wallpaper needs no extra package
+  on Omarchy 4.5.
+
 ## [v0.8] — 2026-11-10
 
 Ports Osiris to **Omarchy 4.5**, which rewrote most of the shell underneath it.

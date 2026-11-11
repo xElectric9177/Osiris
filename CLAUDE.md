@@ -32,9 +32,9 @@ the repo copy is current — diff it first.
 
 ```
 .config/omarchy/
-├── themes/osiris/            colors.toml, live wallpaper + still, shell.menu.toml
+├── themes/osiris/            colors.toml, live video wallpaper + still, shell.menu.toml
 ├── plugins/amendale.*/       custom Quickshell plugins (each has its own README)
-├── hooks/                    theme-set.d, post-boot.d, post-update.d
+├── hooks/                    theme-set.d, post-update.d
 ├── branding/osiris-eye.txt   braille eye logo (fastfetch + About)
 ├── themed/*.tpl              fastfetch + lazygit theme templates
 └── shell.json                bar layout + background (Omarchy 4.5 schema)
@@ -107,6 +107,24 @@ Version-specific gotchas worth knowing:
 - **The Apps entry in the menu opens the dock's app grid** in 4.5
   (`omarchy-shell omarchy.dock apps`); the menu's own app library is still used
   for search, so the Apps-library patch is still needed.
+- **Live video wallpaper is native now — no mpvpaper (4.5+).** Omarchy ships OWE
+  (the Omarchy Wallpaper Engine: `owe`/`owed`); the shell's own layer draws only
+  stills and hands any *video* background to OWE, which owns its surface, pauses
+  in fullscreen, GPU-decodes (vaapi), and survives shell restarts. So the theme
+  just ships the video as its default background — the old mpvpaper subsystem
+  (`osiris-live-wallpaper` + theme-set/post-boot hooks) was removed in v0.8.1.
+  - **The default background is the alphabetically-first file** in the theme's
+    `backgrounds/` (`omarchy-theme-set` → `choose_theme_background`). The video is
+    prefixed `1-osiris-live.mp4` and the still `2-osiris-live-still.png` so the
+    video wins; `omarchy theme bg next` toggles between them.
+  - **Themes are *staged*, not symlinked (4.5).** `omarchy theme set` copies the
+    source theme from `~/.config/omarchy/themes/<name>` into
+    `~/.local/state/omarchy/current/theme/`. Editing/renaming a background in the
+    source dir does **not** go live until the theme is re-set — always
+    `omarchy theme set osiris` after changing `backgrounds/`, then verify with
+    `owe status` (`source_kind: video`, `render_alive: true`). The lock screen
+    needs no still of ours: it auto-generates a poster from the video
+    (`shell/plugins/lock/poster.sh`).
 
 ## Notification center (`amendale.notifications`)
 
@@ -266,8 +284,10 @@ and hands the menu `appLibrary: null`, i.e. **"Nothing here yet."**
 
 ## Requirements (for the config to fully work)
 
-- Omarchy (base). `mpvpaper` (AUR) for the live wallpaper. `cava` for the media
-  visualizer. Optional: `spicetify-cli` (Spotify), Vesktop+Vencord (Discord).
+- Omarchy **4.5+** (base) — its built-in wallpaper engine (OWE) plays the live
+  video wallpaper, so no `mpvpaper` or any extra package is needed for it. `cava`
+  for the media visualizer. Optional: `spicetify-cli` (Spotify), Vesktop+Vencord
+  (Discord).
 - Several pieces need manual symlinks / `PATH` ordering / a sudo patch on
   install — the README's **Install** section is the source of truth; keep it in
   sync when install steps change.
@@ -282,7 +302,7 @@ hooks, `themed/*.tpl`, `shell.json`, `looknfeel.lua`, cava config, the `osiris-*
 prompts for the pieces that need sudo or touch other apps: the Plymouth boot
 animation, the popup-animation patch, the menu Apps-library fix (default *yes* —
 the launcher's Apps list needs it), and the Spotify/Discord themes (the rest
-default *no*). It also offers to install `cava` (pacman) and `mpvpaper` (yay/paru).
+default *no*). It also offers to install `cava` (pacman).
 
 - It supports `curl | bash` by self-cloning when no checkout sits beside it;
   with no tty every prompt takes its default (core in, extras out).
@@ -297,15 +317,15 @@ default *no*). It also offers to install `cava` (pacman) and `mpvpaper` (yay/par
 `install-theme.sh` is the **theme-only** sibling: it copies just the theme dir
 (`.config/omarchy/themes/osiris`) and runs `omarchy theme set osiris` — the
 palette everywhere Omarchy's theme system reaches, nothing else (no bar,
-plugins, scripts, hooks, or boot animation). Its one opt-in prompt is the live
-animated wallpaper (copies `osiris-live-wallpaper` + its two hooks, offers to
-install `mpvpaper`); declined, the theme uses the static still. Same helpers,
-self-clone, and no-tty defaulting as `install.sh`. Keep both in sync — a change
-to the theme dir or the live-wallpaper wiring touches this script too.
+plugins, scripts, hooks, or boot animation). The live video wallpaper needs no
+opt-in: the theme ships the video (`1-osiris-live.mp4`) as its default
+background and `omarchy theme set osiris` stages it so OWE plays it immediately.
+Same self-clone and no-tty defaulting as `install.sh`. Keep both in sync — a
+change to the theme dir touches this script too.
 
 ## Third-party assets (do not relicense)
 
-- **`osiris-live.mp4`** (+ derived still): from DesktopHut, author unidentified.
+- **`1-osiris-live.mp4`** (+ derived still): from DesktopHut, author unidentified.
   Not covered by this repo's GPL. See `NOTICE` / `themes/osiris/backgrounds/CREDITS.md`.
 - **`Osiris-DarkPlus.theme.css`**: a recolour of DevEvil's Dark+, used with
   permission, imported live (not redistributed). See `NOTICE`.

@@ -37,8 +37,8 @@ hl.config({
 -- is a 48-180Hz FreeSync panel; without this Hyprland drives it at a fixed
 -- refresh and games tear below the ceiling. Mode 2 = fullscreen-only, so VRR
 -- engages for fullscreen games (Warframe et al.) but the desktop and the
--- animated mpvpaper wallpaper stay at fixed refresh, avoiding VRR flicker on
--- the multi-monitor setup. (1 = always-on, 0 = off.)
+-- animated wallpaper (Omarchy's OWE engine) stay at fixed refresh, avoiding VRR
+-- flicker on the multi-monitor setup. (1 = always-on, 0 = off.)
 hl.config({
   misc = {
     vrr = 2,
