@@ -7,6 +7,46 @@ Versions are milestones for how much of the desktop changed — this is a
 personal config, not an API, so semver is followed in spirit rather than to
 the letter.
 
+## [v0.8.2] — 2026-12-13
+
+Re-ports the cloned plugins to **Omarchy 4.6**, which refactored the shell and
+left the 4.5 clones running broken code — on 4.6 the bar failed to load at all
+(no bar, no widgets) and the launcher menu crashed when opened.
+
+Done with the three-way-merge playbook in `CLAUDE.md` (old stock from
+`/var/cache/pacman/pkg/omarchy-4.5.0-3`, new stock from 4.6.1), re-applying the
+`// Osiris:` customizations on top of the new stock files.
+
+### Fixed
+
+- **The bar now loads on Omarchy 4.6.** 4.6 removed the `ScreenMoveRemap` shell
+  type and the whole center-section "peek reveal" system (including the
+  `PluginBarApi.centerSectionRevealHeld` / `_centerHoverRevealSuppressed`
+  properties) that the 4.5 bar relied on; referencing them aborted the bar's
+  construction, so it fell back to stock and then rendered nothing. `amendale.bar`
+  is re-based on the 4.6 stock bar, keeping the floating-island look
+  (`IslandPill` / `islandWidgetIds`) and dropping the retired peek-reveal code.
+  Inactive tray indicators now reveal via 4.6's own `hoverRevealHeld`.
+- **The launcher menu no longer crashes on open** (`Maximum call stack size
+  exceeded`). `amendale.menu` is re-based on the 4.6 menu, keeping the
+  bar-anchored drop (`barInset` / `barDrop`) and the spring-drop open animation,
+  while adopting 4.6's `wideMenus` map, the new `rowListHeight` signature, the
+  keybindings-load guard, and right-/back-click "go back". Its bar button now
+  toggles through `bar.shell.toggle(…)` (still targeting the clone id
+  `amendale.menu`).
+- **The now-playing pill works again.** `amendale.media` is re-based on the 4.6
+  media widget, keeping the cava spectrum, interpolated track position, the
+  imperative title-scroll, and the rounded album art, while adopting 4.6's
+  `acceptsUnderFullscreen` / `scrolling` contract and its `albumArt` placeholder
+  wiring.
+- **The idle lock** (`amendale.lock`) re-based on the 4.6 locker (no conflicts).
+- Picked up 4.6's new **passwordless-login** tray indicator.
+
+### Notes
+
+- `shell.json` needed no change — the schema is still version 1 with the same
+  bar-layout shape.
+
 ## [v0.8.1] — 2026-11-11
 
 Moves the live wallpaper onto Omarchy's own wallpaper engine.

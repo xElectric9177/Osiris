@@ -5,7 +5,7 @@ separate floating pills ("islands": transparent background, thin glowing
 accent-coloured outline, fully rounded) with gaps between them and the screen
 edges, instead of one continuous bar strip.
 
-**Based on the Omarchy 4.5 bar.** Everything except `Bar.qml`, `manifest.json`
+**Based on the Omarchy 4.6 bar.** Everything except `Bar.qml`, `manifest.json`
 and this README is byte-identical to stock (`/usr/share/omarchy/shell/plugins/bar/`).
 `Bar.qml` is stock plus the changes below, each marked with an `// Osiris:`
 comment — `diff` it against the stock file to see exactly what is ours.

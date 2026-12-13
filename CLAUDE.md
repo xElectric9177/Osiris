@@ -37,7 +37,7 @@ the repo copy is current — diff it first.
 ├── hooks/                    theme-set.d, post-update.d
 ├── branding/osiris-eye.txt   braille eye logo (fastfetch + About)
 ├── themed/*.tpl              fastfetch + lazygit theme templates
-└── shell.json                bar layout + background (Omarchy 4.5 schema)
+└── shell.json                bar layout + background (Omarchy 4.6 schema, still v1)
 .config/hypr/                 looknfeel.lua (opacity/rounding/VRR), input.lua (user overrides)
 .config/cava/config.osiris    feeds the media pill visualizer
 .config/spicetify/…           Spotify theme (color.ini, not auto-synced)
@@ -66,12 +66,11 @@ before editing a plugin or script.** Notable ones:
 
 ## Omarchy compatibility — the clones track a specific Omarchy version
 
-**Current base: Omarchy 4.5** (ported in v0.8, 2026-11-10). `amendale.bar`,
-`.menu`, `.lock` and `.media` are *clones* of stock plugins, so a big Omarchy
-release can leave them running old code against a new shell: they may still
-load, but look or behave wrong. (4.5 changed the bar layout model, the
-notification store, the popup components and the plugin security model all at
-once.) After an Omarchy update that touches the shell:
+**Current base: Omarchy 4.6** (ported in v0.8.2, 2026-12-13; first cloned in
+v0.8 for 4.5). `amendale.bar`, `.menu`, `.lock` and `.media` are *clones* of
+stock plugins, so a big Omarchy release can leave them running old code against
+a new shell: they may still load, but look or behave wrong — or, as in 4.6, not
+load at all. After an Omarchy update that touches the shell:
 
 1. **See what moved.** Old packages stay in `/var/cache/pacman/pkg/omarchy-*`;
    extract `usr/share/omarchy/shell` from the previous and new one and
@@ -95,6 +94,37 @@ once.) After an Omarchy update that touches the shell:
    `omarchy-shell shell toggle amendale.menu '{"menu":"root"}'`).
 
 Version-specific gotchas worth knowing:
+
+- **Omarchy 4.6 removed the bar's peek-reveal system (breaks the 4.5 bar hard).**
+  4.6 deleted the `ScreenMoveRemap` shell type and the whole center-section
+  "peek reveal" machinery — `PluginBarApi.centerSectionRevealHeld` /
+  `_centerHoverRevealSuppressed` / `centerHoverRevealSuppressed`, the bar root's
+  matching props, `window.peekEdge` and `BarModel.nextPeekEdge`. A 4.5 clone
+  that references any of them aborts the bar's QML construction, the shell falls
+  back to stock `omarchy.bar`, and nothing renders. Fix on re-base: drop all of
+  it; inactive tray indicators now reveal via the Indicators widget's own
+  `hoverRevealHeld`. Keep the Osiris `IslandPill` — it does not need peekEdge.
+- **4.6 `PluginBarApi` gained `barHidden` / `sessionLocked`;** the bar pushes
+  them to widgets (`api.barHidden = …`). Widget code may read `bar.sessionLocked`
+  / `bar.barHidden` / `bar.underFullscreen` now.
+- **4.6 media (`BarWidget.qml`):** the album-art `SizedImage` needs `id: albumArt`
+  (the placeholder glyph reads `albumArt.status`); widgets expose
+  `acceptsUnderFullscreen` and `scrolling`. Osiris keeps its imperative
+  title-scroll (the 4.5 `NumberAnimation on x` ordering trap — see the big
+  comment in that file) rather than 4.6's value-source form.
+- **4.6 menu:** wide menus are a `wideMenus` map (not an `||` chain);
+  `rowListHeight` / `dmenuRowListHeight` dropped the `displayModel.count` arg;
+  `freezeCardTop()` gained a `keybindings`-not-loaded guard; the card MouseArea
+  handles right-/back-click → `goBack()`. Osiris keeps `barInset` / `barDrop`
+  (bar-anchored drop) and the spring `Behavior on y`. The clone's bar button
+  toggles via `bar.shell.toggle("amendale.menu", …)` (the clone id, not
+  `omarchy.menu`), falling back to `bar.run`.
+- **Re-port mechanics that worked twice:** the three-way merge below is reliable
+  because the repo's stock-clone files are byte-identical to the base version's
+  stock. Merge from the *pristine live* clone (or repo HEAD) as "ours" — not a
+  copy you have already started editing. Do **not** blind-copy whole live dirs
+  into the repo: the live `amendale.bar/README.md` is older than the curated repo
+  one, and `cp -a` drags in file-mode changes.
 
 - **Replacement bars get service-less widget shells (4.5+).** A third-party
   widget hosted by a cloned bar can't reach first-party services unless the bar
